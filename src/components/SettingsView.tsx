@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, clearPasscode } from "../api";
-import { decide, saveSettings, useStore } from "../store";
+import { decide, refreshTrends, saveSettings, toast, useStore } from "../store";
 
 export default function SettingsView() {
   const settings = useStore((s) => s.app!.settings);
@@ -9,6 +9,11 @@ export default function SettingsView() {
   const [about, setAbout] = useState(settings.aboutMe);
   const [health, setHealth] = useState<Awaited<ReturnType<typeof api.health>> | null>(null);
   const [showRejected, setShowRejected] = useState(false);
+  const [trends, setTrends] = useState<Awaited<ReturnType<typeof api.trendStatus>> | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.trendStatus().then(setTrends).catch(() => {});
+  }, []);
   useEffect(() => {
     api.health().then(setHealth).catch(() => {});
   }, []);
@@ -52,6 +57,27 @@ export default function SettingsView() {
             ))}
           </ul>
         )}
+      </section>
+
+      <section className="setting">
+        <h3>Trend sources</h3>
+        <p className="muted small">Ideas come from what is trending right now, collected daily without AI. TikTok and Instagram have no free public access, so they are not used.</p>
+        {trends ? (
+          <>
+            <p className="small">
+              {trends.items} items ({trends.unused} unused) · {trends.updatedAt ? "updated " + new Date(trends.updatedAt).toLocaleString() : "not collected yet"}
+              {!trends.youtube && <><br /><span className="muted">YouTube trending is off (needs a free YOUTUBE_API_KEY).</span></>}
+            </p>
+            <ul className="src-list">{Object.entries(trends.sources).sort().map(([k, v]) => <li key={k}>{k}: {v}</li>)}</ul>
+          </>
+        ) : <p className="muted small">Checking…</p>}
+        <button className="small" disabled={busy} onClick={async () => {
+          setBusy(true);
+          await refreshTrends(trends?.parts || 4);
+          setTrends(await api.trendStatus().catch(() => trends));
+          setBusy(false);
+          toast("Trends refreshed");
+        }}>{busy ? "Collecting…" : "↻ Refresh trends now"}</button>
       </section>
 
       <section className="setting">

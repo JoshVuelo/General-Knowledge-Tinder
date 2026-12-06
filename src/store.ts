@@ -84,12 +84,22 @@ export async function refillDeck(force = false) {
   set({ deckLoading: true, deckError: null });
   try {
     // own request, not queued behind slow research runs
-    const { added } = await api.deck();
+    let res = await api.deck();
+    if (res.needTrends) {
+      // collect today's trends (no AI): one short request per part
+      await refreshTrends(res.parts || 4);
+      res = await api.deck(true);
+    }
+    const { added } = res;
     setApp((a) => ({ ...a, topics: [...a.topics, ...added] }));
     set({ deckLoading: false });
   } catch (e) {
     set({ deckLoading: false, deckError: errMsg(e) });
   }
+}
+
+export async function refreshTrends(parts = 4) {
+  for (let i = 0; i < parts; i++) await api.trendPart(i).catch(() => {});
 }
 
 // ---------- swiping ----------

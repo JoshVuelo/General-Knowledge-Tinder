@@ -210,3 +210,7 @@ input[type=range] { padding: 0; accent-color: var(--accent); background: none; b
 .center-handle { top: 50% !important; left: 50% !important; opacity: 0; width: 1px !important; height: 1px !important; min-width: 0 !important; min-height: 0 !important; border: 0 !important; transform: none !important; }
 .react-flow__controls button { background: var(--panel2); border-color: var(--line); fill: var(--text); }
 .react-flow__attribution { background: transparent !important; } .react-flow__attribution a { color: #555 !important; }
+
+.origin { margin-top: 10px; font-size: .8rem; color: #fdba74; }
+.origin a { color: inherit; }
+.src-list { font-size: .82rem; columns: 2; padding-left: 16px; margin: 6px 0; }

@@ -1,6 +1,7 @@
 import { llmJSON } from "./llm.mts";
+import { loadTrends, markUsed, tokens } from "./trends.mts";
 import { uid } from "./store.mts";
-import type { AppState, Branch, Topic, TreeState } from "./types.mts";
+import type { AppState, Branch, TrendItem, Topic, TreeState } from "./types.mts";
 
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
@@ -28,7 +29,119 @@ const DOMAINS =
   "arts & design, music, film, literature, food, sports, travel & places, law, architecture & cities, space, mathematics, " +
   "business & careers, religion & culture, languages, engineering, aviation, energy, fashion, crafts, games";
 
+type Cand = { cid: string; mode: "explore" | "interest"; item: TrendItem };
+
+function pick<T>(arr: T[]): T | undefined {
+  return arr.length ? arr[Math.floor(Math.random() * arr.length)] : undefined;
+}
+
+/** Choose trend items for a batch: exploration spread across source kinds, interest items matched to the user's profile. */
+function chooseCandidates(state: AppState, pool: TrendItem[], count: number): Cand[] {
+  const known = new Set(state.topics.map((t) => norm(t.title)));
+  const profile = new Set<string>();
+  for (const t of state.topics.filter((x) => x.status === "liked" || x.status === "saved").slice(-60))
+    for (const w of tokens(`${t.title} ${t.tags.join(" ")} ${t.category}`)) profile.add(w);
+  for (const n of state.notes.slice(-20)) for (const w of tokens(n.text)) profile.add(w);
+  const fresh = pool.filter((i) => !known.has(norm(i.title)));
+  const explore = Math.round(count * Math.min(1, Math.max(0, state.settings.exploreRatio)));
+  const taken = new Set<string>();
+  const out: Cand[] = [];
+  // interest: best overlap with the profile first
+  const scored = fresh
+    .map((i) => ({ i, s: [...tokens(i.title + " " + (i.blurb || ""))].filter((w) => profile.has(w)).length + i.score * 0.4 }))
+    .filter((x) => x.s >= 1)
+    .sort((a, b) => b.s - a.s);
+  for (const { i } of scored) {
+    if (out.length >= count - explore) break;
+    taken.add(i.id);
+    out.push({ cid: "c" + (out.length + 1), mode: "interest", item: i });
+  }
+  // explore: round-robin over source kinds, weighted by rank
+  const byKind = new Map<string, TrendItem[]>();
+  for (const i of fresh) if (!taken.has(i.id)) byKind.set(i.kind, [...(byKind.get(i.kind) || []), i]);
+  const kinds = [...byKind.keys()].sort(() => Math.random() - 0.5);
+  while (out.length < count && kinds.length) {
+    for (const k of [...kinds]) {
+      const list = byKind.get(k)!;
+      if (!list.length) {
+        kinds.splice(kinds.indexOf(k), 1);
+        continue;
+      }
+      const top = list.sort((a, b) => b.score - a.score).slice(0, 6);
+      const it = pick(top)!;
+      list.splice(list.indexOf(it), 1);
+      taken.add(it.id);
+      out.push({ cid: "c" + (out.length + 1), mode: out.length < count - explore ? "interest" : "explore", item: it });
+      if (out.length >= count) break;
+    }
+  }
+  // the earlier interest picks keep their mode; the rest are exploration
+  return out.map((c, idx) => ({ ...c, mode: idx < Math.min(count - explore, scored.length) ? "interest" : "explore" }));
+}
+
+async function trendTopics(state: AppState, cands: Cand[]): Promise<Topic[]> {
+  const t = state.topics;
+  const disliked = t.filter((x) => x.status === "disliked").slice(-40);
+  const liked = t.filter((x) => x.status === "liked").slice(-25);
+  const prompt = `Turn these currently trending items into topic cards for a "swipe to learn" general-knowledge app.
+For each candidate write ONE card. Do not copy the headline: name the broader subject behind it, so the card stays
+interesting beyond today's news, and let the teaser say why it is in the spotlight now. Keep the subject of the item.
+Skip nothing, write exactly one card per candidate, same language as the item.
+
+CANDIDATES:
+${cands.map((c) => `[${c.cid}] (${c.mode}) "${c.item.title}"${c.item.blurb ? ` - ${c.item.blurb}` : ""} (${c.item.label})`).join("\n")}
+
+User liked (for tone only): ${liked.map((x) => x.title).join("; ") || "nothing yet"}
+Rejected (avoid similar framing): ${disliked.map((x) => x.title).join("; ") || "-"}
+
+Return JSON: {"topics": [{"c": "c1", "title": "max 8 words", "teaser": "max 220 characters",
+"category": "one broad domain", "tags": ["3 tags"]}]}`;
+  const res = await llmJSON<{ topics: any[] }>({
+    system: "You turn trending items into broad, intriguing learning topics. Output JSON only.",
+    prompt,
+    temperature: 0.7,
+    maxTokens: 2500,
+    fast: true,
+    mock: () => ({
+      topics: cands.map((c) => ({ c: c.cid, title: c.item.title.slice(0, 60), teaser: "Mock card made from a trending item.", category: "Trending", tags: ["mock"] })),
+    }),
+  });
+  const existing = new Set(t.map((x) => norm(x.title)));
+  const byCid = new Map(cands.map((c) => [c.cid, c]));
+  const out: Topic[] = [];
+  for (const c of res.topics || []) {
+    const cand = byCid.get(String(c?.c));
+    if (!cand || !c.title || existing.has(norm(c.title))) continue;
+    existing.add(norm(c.title));
+    out.push({
+      id: uid("t_"),
+      title: String(c.title).slice(0, 90),
+      teaser: String(c.teaser || "").slice(0, 300),
+      category: String(c.category || "General").slice(0, 40),
+      tags: Array.isArray(c.tags) ? c.tags.slice(0, 4).map(String) : [],
+      mode: cand.mode,
+      status: "pending",
+      createdAt: Date.now(),
+      origin: { label: cand.item.label, kind: cand.item.kind, url: cand.item.url },
+    });
+  }
+  await markUsed(cands.map((c) => c.item.id));
+  return out;
+}
+
 export async function generateTopics(state: AppState, count = 10): Promise<Topic[]> {
+  const doc = await loadTrends();
+  const used = new Set(doc.used);
+  const pool = doc.items.filter((i) => !used.has(i.id));
+  const cands = chooseCandidates(state, pool, count);
+  if (cands.length >= 4) {
+    const topics = await trendTopics(state, cands);
+    if (topics.length >= 3) return topics.sort(() => Math.random() - 0.5);
+  }
+  return imagineTopics(state, count);
+}
+
+async function imagineTopics(state: AppState, count = 10): Promise<Topic[]> {
   const t = state.topics;
   const liked = t.filter((x) => x.status === "liked").slice(-50);
   const saved = t.filter((x) => x.status === "saved").slice(-20);
@@ -83,6 +196,7 @@ Return JSON: {"topics": [{"title": "max 8 words", "teaser": "max 220 characters 
       mode: c.mode === "interest" ? "interest" : "explore",
       status: "pending",
       createdAt: Date.now(),
+      origin: { label: "AI idea", kind: "ai" },
       fromNoteId: c.fromNoteId && noteIds.has(c.fromNoteId) ? c.fromNoteId : undefined,
     });
   }

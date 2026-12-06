@@ -1,3 +1,4 @@
+import { collectPart, loadTrends, TREND_PARTS, trendsStale } from "./lib/trends.mts";
 import { clusterTree, generateTopics, SEED_TOPICS } from "./lib/discover.mts";
 import { hasLLM, LLMError, providerName } from "./lib/llm.mts";
 import { gatherSources, majorityLanguage, makePlan, mockSources, synthesize } from "./lib/research.mts";
@@ -51,10 +52,16 @@ route("GET", "/health", async () => json({ ok: true, provider: providerName(), a
 route("GET", "/state", async () => json(await loadState()));
 
 route("POST", "/deck", async (req) => {
-  const { min = 7 } = await body(req);
+  const reqBody = await body(req);
+  const { min = 7 } = reqBody;
   const state = await loadState();
   const pending = state.topics.filter((t) => t.status === "pending");
   if (pending.length >= min) return json({ added: [] });
+  if (!env("MOCK_LLM") || env("MOCK_TRENDS")) {
+    // ideas come from the trend pool; if it is empty/old, ask the client to refresh it first (parts run as separate short requests)
+    const doc = await loadTrends();
+    if (trendsStale(doc) && !reqBody.skipTrends) return json({ added: [], needTrends: true, parts: TREND_PARTS.length });
+  }
   let added: Topic[] = [];
   if (!state.topics.length) added = SEED_TOPICS.map((s) => ({ ...s, id: uid("t_"), createdAt: Date.now() }));
   added.push(...(await generateTopics(state, 8)));
@@ -64,6 +71,18 @@ route("POST", "/deck", async (req) => {
     s.topics.push(...added);
   });
   return json({ added });
+});
+
+route("POST", "/trends/refresh", async (req) => {
+  const { part } = await body(req);
+  const n = Number(part);
+  if (!Number.isInteger(n) || n < 0 || n >= TREND_PARTS.length) throw new HttpError(400, "Bad part");
+  return json(await collectPart(n));
+});
+
+route("GET", "/trends/status", async () => {
+  const doc = await loadTrends();
+  return json({ updatedAt: doc.updatedAt, items: doc.items.length, unused: doc.items.filter((i) => !doc.used.includes(i.id)).length, sources: doc.sources, stale: trendsStale(doc), youtube: !!env("YOUTUBE_API_KEY"), parts: TREND_PARTS.length });
 });
 
 route("POST", "/topics/:id/decision", async (req, m) => {
@@ -303,5 +322,16 @@ export async function handleApi(req: Request, runtimeEnv?: Record<string, any>):
     const status = e instanceof HttpError || e instanceof LLMError ? e.status : 500;
     if (status >= 500) console.error(e);
     return json({ error: e.message || "Server error" }, status);
+  }
+}
+
+/** Cron entry point: each scheduled trigger collects one part of the trend sources. */
+export async function runScheduled(cron: string, crons: string[], runtimeEnv?: Record<string, any>) {
+  setEnv(runtimeEnv);
+  const part = Math.max(0, crons.indexOf(cron));
+  try {
+    console.log("trends", JSON.stringify(await collectPart(part)));
+  } catch (e) {
+    console.error("trend collection failed", e);
   }
 }

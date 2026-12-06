@@ -53,6 +53,11 @@ function Card({ topic, onDecide, top }: { topic: Topic; onDecide: (d: Topic["sta
         <span className="pill">{topic.category}</span>
         <span className={`pill ${topic.mode}`}>{topic.mode === "explore" ? "🧭 explore" : "🎯 for you"}</span>
       </div>
+      {topic.origin && topic.origin.kind !== "ai" && (
+        <div className="origin" onPointerDown={(e) => e.stopPropagation()}>
+          🔥 {topic.origin.url ? <a href={topic.origin.url} target="_blank" rel="noreferrer">{topic.origin.label}</a> : topic.origin.label}
+        </div>
+      )}
       <h2>{topic.title}</h2>
       <p>{topic.teaser}</p>
       <div className="tags">{topic.tags.map((t) => <span key={t}>#{t}</span>)}</div>

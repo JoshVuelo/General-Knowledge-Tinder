@@ -36,7 +36,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 export const api = {
   health: () => call<{ ok: boolean; provider: string; ai: boolean; passcodeSet: boolean; tavily: boolean }>("GET", "/health"),
   state: () => call<AppState>("GET", "/state"),
-  deck: () => call<{ added: Topic[] }>("POST", "/deck", {}),
+  deck: (skipTrends = false) => call<{ added: Topic[]; needTrends?: boolean; parts?: number }>("POST", "/deck", { skipTrends }),
+  trendPart: (part: number) => call<{ part: string; added: number }>("POST", "/trends/refresh", { part }),
+  trendStatus: () => call<{ updatedAt: number; items: number; unused: number; sources: Record<string, number>; stale: boolean; youtube: boolean; parts: number }>("GET", "/trends/status"),
   decide: (id: string, decision: Topic["status"]) => call<{ topic: Topic }>("POST", `/topics/${id}/decision`, { decision }),
   addTopic: (title: string, fromNoteId?: string) => call<{ topic: Topic }>("POST", "/topics", { title, fromNoteId }),
   addNote: (text: string, topicId?: string) => call<{ note: Note }>("POST", "/notes", { text, topicId }),

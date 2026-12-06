@@ -12,6 +12,28 @@ export interface Topic {
   decidedAt?: number;
   /** Optional link to the note that inspired this topic */
   fromNoteId?: string;
+  /** Where the idea came from, e.g. "Trending on r/worldnews" */
+  origin?: { label: string; kind: string; url?: string };
+}
+
+export interface TrendItem {
+  id: string;
+  title: string;
+  blurb?: string;
+  label: string;
+  kind: "reddit" | "wikipedia" | "news" | "hn" | "social" | "search" | "youtube" | "outlet";
+  lang: "en" | "de";
+  url?: string;
+  score: number; // 0..1 rank within its source
+  at: number;
+}
+
+export interface TrendsDoc {
+  items: TrendItem[];
+  used: string[];
+  parts: Record<string, number>;
+  sources: Record<string, number>;
+  updatedAt: number;
 }
 
 export interface Note {
