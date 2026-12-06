@@ -15,7 +15,7 @@ class HttpError extends Error {
 
 function authorize(req: Request) {
   const pass = env("APP_PASSCODE");
-  if (!pass) throw new HttpError(503, "APP_PASSCODE is not set in Netlify environment variables.");
+  if (!pass) return; // no passcode configured: open access (site can still be protected by Netlify login)
   if (req.headers.get("x-passcode") !== pass) throw new HttpError(401, "Wrong passcode");
 }
 

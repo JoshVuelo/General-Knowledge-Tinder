@@ -65,7 +65,7 @@ export default function SettingsView() {
         ) : <p className="muted small">Checking…</p>}
       </section>
 
-      <button className="ghost" onClick={() => { clearPasscode(); location.reload(); }}>Log out on this device</button>
+      {health?.passcodeSet && <button className="ghost" onClick={() => { clearPasscode(); location.reload(); }}>Log out on this device</button>}
     </div>
   );
 }

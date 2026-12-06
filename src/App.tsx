@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getPasscode, setPasscode } from "./api";
+import { api, getPasscode, setPasscode } from "./api";
 import { load, useStore } from "./store";
 import { go, useRoute } from "./router";
 import Discover from "./components/Discover";
@@ -48,11 +48,18 @@ export default function App() {
   const toast = useStore((s) => s.toast);
   const topicId = route.name === "topic" ? route.id : undefined;
 
+  const [open, setOpen] = useState<boolean | null>(null);
   useEffect(() => {
-    if (getPasscode()) load();
+    api
+      .health()
+      .then((h) => setOpen(!h.passcodeSet))
+      .catch(() => setOpen(false))
+      .finally(() => load());
   }, []);
 
-  if (!getPasscode() || (!app && authError)) return <Login error={getPasscode() ? authError : null} />;
+  if (open === null) return <div className="center muted">Loading…</div>;
+  if (!app && authError === "Wrong passcode") return <Login error={getPasscode() ? authError : null} />;
+  if (!app && authError) return <div className="center"><p className="error">{authError}</p><button className="primary" onClick={() => load()}>Retry</button></div>;
   if (!app) return <div className="center muted">{loading ? "Loading…" : "Could not load."}</div>;
 
   return (
