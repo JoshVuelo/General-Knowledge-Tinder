@@ -11,5 +11,6 @@
     "run_worker_first": ["/api/*"]
   },
   "d1_databases": [{ "binding": "DB", "database_name": "knowledge-swipe-db", "database_id": "157d0f34-76e5-4f7c-89fd-778a526b7942" }],
+  "keep_vars": true,
   "observability": { "enabled": true }
 }
