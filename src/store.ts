@@ -80,7 +80,7 @@ export async function refillDeck(force = false) {
   const s = state;
   if (!s.app || s.deckLoading) return;
   const pending = s.app.topics.filter((t) => t.status === "pending").length;
-  if (pending >= 6 && !force) return;
+  if (pending >= 8 && !force) return;
   set({ deckLoading: true, deckError: null });
   try {
     // own request, not queued behind slow research runs

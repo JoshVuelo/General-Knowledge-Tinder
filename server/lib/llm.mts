@@ -11,7 +11,9 @@ export class LLMError extends Error {
 const GEMINI_FALLBACKS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-latest", "gemini-2.5-flash", "gemini-2.5-flash-lite"];
 let workingGeminiModel: string | null = null;
 
-const WORKERS_AI_MODELS = ["@cf/zai-org/glm-4.7-flash", "@cf/google/gemma-4-26b-a4b-it", "@cf/nvidia/nemotron-3-120b-a12b"];
+// Order matters: gemma-4 (4B active params, reasoning switched off) is fast and cheap; the others are backups.
+const WORKERS_AI_MODELS = ["@cf/google/gemma-4-26b-a4b-it", "@cf/zai-org/glm-4.7-flash", "@cf/nvidia/nemotron-3-120b-a12b"];
+const NO_THINKING = new Set(["@cf/google/gemma-4-26b-a4b-it", "@cf/nvidia/nemotron-3-120b-a12b"]);
 
 /** Which engines are configured. Order is decided per call (fast jobs prefer the Cloudflare model). */
 function engines() {
@@ -185,6 +187,7 @@ async function workersAI(system: string, prompt: string, temperature: number, ma
         max_tokens: maxTokens,
         temperature,
         response_format: { type: "json_object" },
+        ...(NO_THINKING.has(model) ? { chat_template_kwargs: { enable_thinking: false } } : {}),
       });
       let text: unknown = out?.response ?? out?.choices?.[0]?.message?.content ?? out?.result?.response;
       if (text && typeof text === "object") text = JSON.stringify(text);

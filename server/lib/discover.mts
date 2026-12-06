@@ -79,6 +79,23 @@ function chooseCandidates(state: AppState, pool: TrendItem[], count: number): Ca
   return out.map((c, idx) => ({ ...c, mode: idx < Math.min(count - explore, scored.length) ? "interest" : "explore" }));
 }
 
+const KIND_CATEGORY: Record<string, string> = { reddit: "Trending", wikipedia: "Most read", hn: "Tech", social: "Trending", search: "Search trends", youtube: "Video", outlet: "News" };
+
+/** Instant fallback: show the trending item itself as a card (no AI). */
+function rawTopics(cands: Cand[]): Topic[] {
+  return cands.map((c) => ({
+    id: uid("t_"),
+    title: c.item.title.replace(/^[^:]{2,30}:\s(?=.{30,})/, "").slice(0, 90),
+    teaser: (c.item.blurb || `Currently trending: ${c.item.label}`).slice(0, 240),
+    category: KIND_CATEGORY[c.item.kind] || "Trending",
+    tags: [],
+    mode: c.mode,
+    status: "pending" as const,
+    createdAt: Date.now(),
+    origin: { label: c.item.label, kind: c.item.kind, url: c.item.url },
+  }));
+}
+
 async function trendTopics(state: AppState, cands: Cand[]): Promise<Topic[]> {
   const t = state.topics;
   const disliked = t.filter((x) => x.status === "disliked").slice(-40);
@@ -135,8 +152,15 @@ export async function generateTopics(state: AppState, count = 10): Promise<Topic
   const pool = doc.items.filter((i) => !used.has(i.id));
   const cands = chooseCandidates(state, pool, count);
   if (cands.length >= 4) {
-    const topics = await trendTopics(state, cands);
-    if (topics.length >= 3) return topics.sort(() => Math.random() - 0.5);
+    // never keep the user waiting: if the AI is slow, serve the raw trending items as cards right away
+    const slow = Symbol("slow");
+    const ai = trendTopics(state, cands).catch(() => [] as Topic[]);
+    const first = await Promise.race([ai, new Promise<typeof slow>((r) => setTimeout(() => r(slow), 18_000))]);
+    if (first !== slow && first.length >= 3) return first.sort(() => Math.random() - 0.5);
+    if (first === slow) {
+      await markUsed(cands.map((c) => c.item.id));
+      return rawTopics(cands);
+    }
   }
   return imagineTopics(state, count);
 }

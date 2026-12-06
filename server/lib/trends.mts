@@ -137,7 +137,7 @@ async function lemmy(): Promise<TrendItem[]> {
   const j = await fetchJSON("https://lemmy.world/api/v3/post/list?sort=TopDay&limit=25&type_=All");
   const now = Date.now();
   return (j?.posts || [])
-    .filter((p: any) => p.post?.name)
+    .filter((p: any) => p.post?.name && String(p.post.name).length > 25 && !/meme|shitpost|funny|pics|comic|196|showerthoughts|tumblr|mildlyinfuriating|nsfw|cats|dogs/i.test(p.community?.name || ""))
     .map((p: any, i: number, all: any[]) => ({
       id: hash(norm(p.post.name)), title: String(p.post.name), label: `Trending on Lemmy (${p.community?.name || "fediverse"})`, kind: "social" as const, lang: "en" as const,
       url: p.post.ap_id, score: 1 - i / all.length, at: now,

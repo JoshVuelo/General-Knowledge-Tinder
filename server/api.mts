@@ -53,7 +53,7 @@ route("GET", "/state", async () => json(await loadState()));
 
 route("POST", "/deck", async (req) => {
   const reqBody = await body(req);
-  const { min = 7 } = reqBody;
+  const { min = 9 } = reqBody;
   const state = await loadState();
   const pending = state.topics.filter((t) => t.status === "pending");
   if (pending.length >= min) return json({ added: [] });
@@ -64,7 +64,7 @@ route("POST", "/deck", async (req) => {
   }
   let added: Topic[] = [];
   if (!state.topics.length) added = SEED_TOPICS.map((s) => ({ ...s, id: uid("t_"), createdAt: Date.now() }));
-  added.push(...(await generateTopics(state, 8)));
+  added.push(...(await generateTopics(state, 10)));
   const titles = new Set(state.topics.map((t) => t.title.toLowerCase()));
   added = added.filter((t) => !titles.has(t.title.toLowerCase()));
   await updateState((s) => {
