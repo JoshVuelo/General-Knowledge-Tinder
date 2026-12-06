@@ -8,7 +8,7 @@ export class LLMError extends Error {
   }
 }
 
-const GEMINI_FALLBACKS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-flash-latest", "gemini-2.5-flash"];
+const GEMINI_FALLBACKS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-latest"];
 let workingGeminiModel: string | null = null;
 
 /** Gemini is preferred whenever its key is set. Netlify's AI Gateway can inject an ANTHROPIC_API_KEY
@@ -48,32 +48,66 @@ function parseJSON(text: string): any {
 
 async function gemini(system: string, prompt: string, temperature: number, maxTokens: number): Promise<string> {
   const key = env("GEMINI_API_KEY")!;
-  const candidates = env("GEMINI_MODEL") ? [env("GEMINI_MODEL")!] : workingGeminiModel ? [workingGeminiModel] : GEMINI_FALLBACKS;
-  let lastErr = "";
-  for (const model of candidates) {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: { temperature, maxOutputTokens: maxTokens, responseMimeType: "application/json" },
-      }),
-    });
-    if (res.status === 404 || res.status === 400) {
-      lastErr = `${model}: ${res.status} ${(await res.text()).slice(0, 200)}`;
-      if (res.status === 404) continue;
-      throw new LLMError(`Gemini error ${lastErr}`);
+  const deadline = Date.now() + 26_000; // Netlify cuts synchronous functions at ~30s
+  const order = [env("GEMINI_MODEL"), workingGeminiModel, ...GEMINI_FALLBACKS].filter((m): m is string => !!m);
+  const candidates = [...new Set(order)];
+  const errors: string[] = [];
+  let useThinking = true;
+  for (let i = 0; i < candidates.length; i++) {
+    const model = candidates[i];
+    const remaining = deadline - Date.now();
+    if (remaining < 4000) break;
+    // keep time for the remaining fallbacks: first tries get at most ~60% of what is left
+    const budget = i === candidates.length - 1 ? remaining : Math.min(remaining, Math.max(8000, remaining * 0.6));
+    let res: Response;
+    try {
+      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": key },
+        signal: AbortSignal.timeout(budget),
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature,
+            maxOutputTokens: maxTokens,
+            responseMimeType: "application/json",
+            ...(useThinking ? { thinkingConfig: { thinkingLevel: "low" } } : {}),
+          },
+        }),
+      });
+    } catch {
+      errors.push(`${model}: timed out`);
+      continue;
     }
-    if (res.status === 429) throw new LLMError("Gemini free-tier rate limit reached. Wait a minute and try again.", 429);
+    if (res.status === 400 && useThinking) {
+      const t = await res.text();
+      if (/think/i.test(t)) {
+        useThinking = false;
+        i--; // retry same model without the thinking option
+        continue;
+      }
+      throw new LLMError(`Gemini error 400: ${t.slice(0, 300)}`);
+    }
+    if (res.status === 429 || res.status === 404 || res.status >= 500) {
+      errors.push(`${model}: ${res.status}`);
+      continue; // try the next model (each has its own free quota and load)
+    }
     if (!res.ok) throw new LLMError(`Gemini error ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const data: any = await res.json();
-    workingGeminiModel = model;
     const text = (data.candidates?.[0]?.content?.parts || []).map((p: any) => p.text || "").join("");
-    if (!text) throw new LLMError(`Gemini returned no text (${data.candidates?.[0]?.finishReason || "unknown"})`);
+    if (!text) {
+      errors.push(`${model}: empty (${data.candidates?.[0]?.finishReason || "unknown"})`);
+      continue;
+    }
+    workingGeminiModel = model;
     return text;
   }
-  throw new LLMError(`No Gemini model available. Last error: ${lastErr}`);
+  const busy = errors.some((e) => /503|429|timed out/.test(e));
+  throw new LLMError(
+    busy ? `Gemini is busy or rate-limited right now (${errors.join(", ")}). Please try again in a minute.` : `No Gemini model answered: ${errors.join(", ")}`,
+    busy ? 503 : 502,
+  );
 }
 
 async function anthropic(system: string, prompt: string, temperature: number, maxTokens: number): Promise<string> {
