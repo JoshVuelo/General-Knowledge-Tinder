@@ -11,11 +11,21 @@ export class LLMError extends Error {
 const GEMINI_FALLBACKS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-flash-latest", "gemini-2.5-flash"];
 let workingGeminiModel: string | null = null;
 
-export function providerName(): string {
+/** Gemini is preferred whenever its key is set. Netlify's AI Gateway can inject an ANTHROPIC_API_KEY
+ *  on its own, so Claude is only used when chosen explicitly (AI_PROVIDER=anthropic) or as the last resort. */
+function provider(): "mock" | "anthropic" | "gemini" | "none" {
   if (env("MOCK_LLM")) return "mock";
-  if (env("ANTHROPIC_API_KEY")) return `anthropic:${env("ANTHROPIC_MODEL") || "claude-sonnet-5-5"}`;
-  if (env("GEMINI_API_KEY")) return `gemini:${env("GEMINI_MODEL") || workingGeminiModel || GEMINI_FALLBACKS[0]}`;
+  if (env("AI_PROVIDER") === "anthropic" && env("ANTHROPIC_API_KEY")) return "anthropic";
+  if (env("GEMINI_API_KEY")) return "gemini";
+  if (env("ANTHROPIC_API_KEY")) return "anthropic";
   return "none";
+}
+
+export function providerName(): string {
+  const p = provider();
+  if (p === "mock" || p === "none") return p;
+  if (p === "anthropic") return `anthropic:${env("ANTHROPIC_MODEL") || "claude-sonnet-5-5"}`;
+  return `gemini:${env("GEMINI_MODEL") || workingGeminiModel || GEMINI_FALLBACKS[0]}`;
 }
 
 export function hasLLM(): boolean {
@@ -67,7 +77,7 @@ async function gemini(system: string, prompt: string, temperature: number, maxTo
 }
 
 async function anthropic(system: string, prompt: string, temperature: number, maxTokens: number): Promise<string> {
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
+  const res = await fetch(`${(env("ANTHROPIC_BASE_URL") || "https://api.anthropic.com").replace(/\/$/, "")}/v1/messages`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -94,10 +104,11 @@ export async function llmJSON<T = any>(
   opts: { system: string; prompt: string; temperature?: number; maxTokens?: number; mock: MockFn },
 ): Promise<T> {
   const { system, prompt, temperature = 0.4, maxTokens = 8192 } = opts;
-  if (env("MOCK_LLM")) return opts.mock(prompt) as T;
+  const p = provider();
+  if (p === "mock") return opts.mock(prompt) as T;
   let text: string;
-  if (env("ANTHROPIC_API_KEY")) text = await anthropic(system, prompt, temperature, maxTokens);
-  else if (env("GEMINI_API_KEY")) text = await gemini(system, prompt, temperature, maxTokens);
+  if (p === "anthropic") text = await anthropic(system, prompt, temperature, maxTokens);
+  else if (p === "gemini") text = await gemini(system, prompt, temperature, maxTokens);
   else throw new LLMError("No AI key configured. Add GEMINI_API_KEY in Netlify environment variables.", 503);
   return parseJSON(text) as T;
 }
