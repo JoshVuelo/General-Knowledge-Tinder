@@ -80,10 +80,11 @@ export async function refillDeck(force = false) {
   const s = state;
   if (!s.app || s.deckLoading) return;
   const pending = s.app.topics.filter((t) => t.status === "pending").length;
-  if (pending >= 4 && !force) return;
+  if (pending >= 6 && !force) return;
   set({ deckLoading: true, deckError: null });
   try {
-    const { added } = await enqueue(() => api.deck());
+    // own request, not queued behind slow research runs
+    const { added } = await api.deck();
     setApp((a) => ({ ...a, topics: [...a.topics, ...added] }));
     set({ deckLoading: false });
   } catch (e) {

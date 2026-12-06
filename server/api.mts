@@ -51,13 +51,13 @@ route("GET", "/health", async () => json({ ok: true, provider: providerName(), a
 route("GET", "/state", async () => json(await loadState()));
 
 route("POST", "/deck", async (req) => {
-  const { min = 6 } = await body(req);
+  const { min = 7 } = await body(req);
   const state = await loadState();
   const pending = state.topics.filter((t) => t.status === "pending");
   if (pending.length >= min) return json({ added: [] });
   let added: Topic[] = [];
   if (!state.topics.length) added = SEED_TOPICS.map((s) => ({ ...s, id: uid("t_"), createdAt: Date.now() }));
-  added.push(...(await generateTopics(state, 6)));
+  added.push(...(await generateTopics(state, 8)));
   const titles = new Set(state.topics.map((t) => t.title.toLowerCase()));
   added = added.filter((t) => !titles.has(t.title.toLowerCase()));
   await updateState((s) => {

@@ -66,13 +66,13 @@ async function listGeminiModels(key: string): Promise<string[]> {
   }
 }
 
-async function gemini(system: string, prompt: string, temperature: number, maxTokens: number): Promise<string> {
+async function gemini(system: string, prompt: string, temperature: number, maxTokens: number, fast = false): Promise<string> {
   const key = env("GEMINI_API_KEY")!;
   const deadline = Date.now() + 70_000; // Cloudflare lets requests wait on the network far longer than 30s; its edge gives up at ~100s
   let listed: string[] = [];
   if (!workingGeminiModel && !env("GEMINI_MODEL")) listed = await listGeminiModels(key);
   // Reliable, fast free-tier model first; newer ones are often overloaded or have no free quota.
-  const order = [env("GEMINI_MODEL"), workingGeminiModel, "gemini-2.5-flash", ...listed, "gemini-2.5-flash-lite", ...GEMINI_FALLBACKS].filter((m): m is string => !!m);
+  const order = [env("GEMINI_MODEL"), ...(fast ? ["gemini-2.5-flash-lite"] : []), workingGeminiModel, "gemini-2.5-flash", ...listed, "gemini-2.5-flash-lite", ...GEMINI_FALLBACKS].filter((m): m is string => !!m);
   const candidates = [...new Set(order)];
   const errors: string[] = [];
   let useThinking = true;
@@ -80,7 +80,7 @@ async function gemini(system: string, prompt: string, temperature: number, maxTo
     const model = candidates[i];
     const remaining = deadline - Date.now();
     if (remaining < 4000) break;
-    const budget = Math.min(remaining, 22_000);
+    const budget = Math.min(remaining, fast ? 14_000 : 22_000);
     const thinking = !useThinking ? {} : /gemini-3/.test(model) ? { thinkingConfig: { thinkingLevel: "low" } } : model === "gemini-2.5-flash" ? { thinkingConfig: { thinkingBudget: 0 } } : {};
     let res: Response;
     try {
@@ -167,14 +167,14 @@ async function anthropic(system: string, prompt: string, temperature: number, ma
 export type MockFn = (prompt: string) => unknown;
 
 export async function llmJSON<T = any>(
-  opts: { system: string; prompt: string; temperature?: number; maxTokens?: number; mock: MockFn },
+  opts: { system: string; prompt: string; temperature?: number; maxTokens?: number; fast?: boolean; mock: MockFn },
 ): Promise<T> {
   const { system, prompt, temperature = 0.4, maxTokens = 8192 } = opts;
   const p = provider();
   if (p === "mock") return opts.mock(prompt) as T;
   let text: string;
   if (p === "anthropic") text = await anthropic(system, prompt, temperature, maxTokens);
-  else if (p === "gemini") text = await gemini(system, prompt, temperature, maxTokens);
+  else if (p === "gemini") text = await gemini(system, prompt, temperature, maxTokens, opts.fast);
   else throw new LLMError("No AI key configured. Add GEMINI_API_KEY in the Cloudflare project's variables.", 503);
   return parseJSON(text) as T;
 }
