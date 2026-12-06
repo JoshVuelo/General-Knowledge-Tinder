@@ -56,7 +56,7 @@ Return JSON: {"topics": [{"title": "max 8 words", "teaser": "max 220 characters 
     system: "You curate a balanced, surprising stream of topics for a curious adult. Output JSON only.",
     prompt,
     temperature: 0.95,
-    maxTokens: 4096,
+    maxTokens: 2500,
     mock: () => ({
       topics: Array.from({ length: count }, (_, i) => ({
         title: `Mock topic ${Date.now() % 1000}-${i}`,

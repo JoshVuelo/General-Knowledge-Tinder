@@ -90,7 +90,14 @@ async function gemini(system: string, prompt: string, temperature: number, maxTo
       throw new LLMError(`Gemini error 400: ${t.slice(0, 300)}`);
     }
     if (res.status === 429 || res.status === 404 || res.status >= 500) {
-      errors.push(`${model}: ${res.status}`);
+      const body = await res.text().catch(() => "");
+      let msg = body.slice(0, 160).replace(/\s+/g, " ");
+      try {
+        const j = JSON.parse(body);
+        msg = String(j?.error?.message || msg).replace(/\s+/g, " ").slice(0, 220);
+      } catch {}
+      console.error(`Gemini ${model} ${res.status}: ${body.slice(0, 600)}`);
+      errors.push(`${model}: ${res.status} ${msg}`);
       continue; // try the next model (each has its own free quota and load)
     }
     if (!res.ok) throw new LLMError(`Gemini error ${res.status}: ${(await res.text()).slice(0, 300)}`);
