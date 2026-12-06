@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { decide, refillDeck, undo, useStore } from "../store";
 import type { Topic } from "../types";
 import { go } from "../router";
@@ -78,6 +78,12 @@ export default function Discover() {
   const deckError = useStore((s) => s.deckError);
   const lastDecision = useStore((s) => s.lastDecision);
   const pending = topics.filter((t) => t.status === "pending");
+  // empty deck and nothing running: ask again (also retries after errors, with a pause)
+  useEffect(() => {
+    if (pending.length || deckLoading) return;
+    const t = setTimeout(() => refillDeck(true), deckError ? 8000 : 300);
+    return () => clearTimeout(t);
+  }, [pending.length, deckLoading, deckError]);
   const liked = topics.filter((t) => t.status === "liked").length;
 
   return (

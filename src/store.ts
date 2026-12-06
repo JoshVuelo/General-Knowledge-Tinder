@@ -76,6 +76,18 @@ export async function load() {
   }
 }
 
+async function syncTopics(): Promise<boolean> {
+  try {
+    const fresh = await api.state();
+    const have = new Set(state.app?.topics.map((t) => t.id));
+    const missing = fresh.topics.filter((t) => !have.has(t.id));
+    if (missing.length) setApp((a) => ({ ...a, topics: [...a.topics, ...missing] }));
+    return missing.some((t) => t.status === "pending");
+  } catch {
+    return false;
+  }
+}
+
 export async function refillDeck(force = false) {
   const s = state;
   if (!s.app || s.deckLoading) return;
@@ -92,9 +104,13 @@ export async function refillDeck(force = false) {
     }
     const { added } = res;
     setApp((a) => ({ ...a, topics: [...a.topics, ...added] }));
+    // the server may already hold cards this device has not seen (e.g. a response that got lost)
+    if (!added.length) await syncTopics();
     set({ deckLoading: false });
   } catch (e) {
-    set({ deckLoading: false, deckError: errMsg(e) });
+    // the server often finished the batch even though the answer never arrived: pick it up
+    const found = await syncTopics();
+    set({ deckLoading: false, deckError: found ? null : errMsg(e) });
   }
 }
 
