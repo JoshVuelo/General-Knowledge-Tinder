@@ -102,8 +102,7 @@ export async function decide(id: string, decision: Topic["status"]) {
   try {
     await api.decide(id, decision);
     if (decision === "liked") {
-      toast(`Researching "${t.title}" in the background`, id);
-      startResearch(id);
+      toast(`Added to your Library: "${t.title}". Open it when you want to dive in.`);
     }
   } catch (e) {
     setApp((a) => ({ ...a, topics: a.topics.map((x) => (x.id === id ? { ...x, status: prev } : x)) }));
