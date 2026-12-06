@@ -8,7 +8,7 @@ export class LLMError extends Error {
   }
 }
 
-const GEMINI_FALLBACKS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-latest"];
+const GEMINI_FALLBACKS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-latest", "gemini-2.5-flash", "gemini-2.5-flash-lite"];
 let workingGeminiModel: string | null = null;
 
 /** Gemini is preferred whenever its key is set. Netlify's AI Gateway can inject an ANTHROPIC_API_KEY
@@ -46,10 +46,32 @@ function parseJSON(text: string): any {
   }
 }
 
+/** Ask the API which text models this key can actually call, newest flash models first. */
+async function listGeminiModels(key: string): Promise<string[]> {
+  try {
+    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", {
+      headers: { "x-goog-api-key": key },
+      signal: AbortSignal.timeout(3500),
+    });
+    if (!res.ok) return [];
+    const data: any = await res.json();
+    const names: string[] = (data.models || [])
+      .filter((m: any) => (m.supportedGenerationMethods || []).includes("generateContent"))
+      .map((m: any) => String(m.name).replace(/^models\//, ""))
+      .filter((n: string) => /flash/.test(n) && !/tts|live|image|audio|embed|robotics|computer|thinking|exp|vision/.test(n));
+    const rank = (n: string) => (/preview|latest/.test(n) ? 1 : 0) + (/lite/.test(n) ? 0.5 : 0);
+    return names.sort((a, b) => rank(a) - rank(b) || b.localeCompare(a)).slice(0, 6);
+  } catch {
+    return [];
+  }
+}
+
 async function gemini(system: string, prompt: string, temperature: number, maxTokens: number): Promise<string> {
   const key = env("GEMINI_API_KEY")!;
   const deadline = Date.now() + 26_000; // Netlify cuts synchronous functions at ~30s
-  const order = [env("GEMINI_MODEL"), workingGeminiModel, ...GEMINI_FALLBACKS].filter((m): m is string => !!m);
+  let listed: string[] = [];
+  if (!workingGeminiModel && !env("GEMINI_MODEL")) listed = await listGeminiModels(key);
+  const order = [env("GEMINI_MODEL"), workingGeminiModel, ...listed, ...GEMINI_FALLBACKS].filter((m): m is string => !!m);
   const candidates = [...new Set(order)];
   const errors: string[] = [];
   let useThinking = true;
@@ -76,8 +98,10 @@ async function gemini(system: string, prompt: string, temperature: number, maxTo
           },
         }),
       });
-    } catch {
-      errors.push(`${model}: timed out`);
+    } catch (e: any) {
+      const why = e?.name === "TimeoutError" ? "timed out" : `network error: ${e?.cause?.code || e?.message || e}`;
+      console.error(`Gemini ${model} ${why}`);
+      errors.push(`${model}: ${why}`);
       continue;
     }
     if (res.status === 400 && useThinking) {
