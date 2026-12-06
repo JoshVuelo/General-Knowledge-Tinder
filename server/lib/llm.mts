@@ -1,4 +1,4 @@
-import { env } from "./store.mts";
+import { binding, env } from "./store.mts";
 
 export class LLMError extends Error {
   status: number;
@@ -11,21 +11,28 @@ export class LLMError extends Error {
 const GEMINI_FALLBACKS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-latest", "gemini-2.5-flash", "gemini-2.5-flash-lite"];
 let workingGeminiModel: string | null = null;
 
-/** Gemini is preferred whenever its key is set. Claude is only used when chosen explicitly
- *  (AI_PROVIDER=anthropic) or as the last resort when there is no Gemini key. */
-function provider(): "mock" | "anthropic" | "gemini" | "none" {
-  if (env("MOCK_LLM")) return "mock";
-  if (env("AI_PROVIDER") === "anthropic" && env("ANTHROPIC_API_KEY")) return "anthropic";
-  if (env("GEMINI_API_KEY")) return "gemini";
-  if (env("ANTHROPIC_API_KEY")) return "anthropic";
-  return "none";
+const WORKERS_AI_MODELS = ["@cf/zai-org/glm-4.7-flash", "@cf/google/gemma-4-26b-a4b-it", "@cf/nvidia/nemotron-3-120b-a12b"];
+
+/** Which engines are configured. Order is decided per call (fast jobs prefer the Cloudflare model). */
+function engines() {
+  return {
+    mock: !!env("MOCK_LLM"),
+    anthropicFirst: env("AI_PROVIDER") === "anthropic" && !!env("ANTHROPIC_API_KEY"),
+    gemini: !!env("GEMINI_API_KEY"),
+    anthropic: !!env("ANTHROPIC_API_KEY"),
+    workers: !!binding("AI"),
+  };
 }
 
 export function providerName(): string {
-  const p = provider();
-  if (p === "mock" || p === "none") return p;
-  if (p === "anthropic") return `anthropic:${env("ANTHROPIC_MODEL") || "claude-sonnet-5-5"}`;
-  return `gemini:${env("GEMINI_MODEL") || workingGeminiModel || GEMINI_FALLBACKS[0]}`;
+  const e = engines();
+  if (e.mock) return "mock";
+  const parts: string[] = [];
+  if (e.anthropicFirst) parts.push(`anthropic:${env("ANTHROPIC_MODEL") || "claude-sonnet-5-5"}`);
+  if (e.gemini) parts.push(`gemini:${env("GEMINI_MODEL") || workingGeminiModel || GEMINI_FALLBACKS[0]}`);
+  if (e.workers) parts.push("cloudflare:" + WORKERS_AI_MODELS[0].split("/").pop());
+  if (!parts.length && e.anthropic) parts.push(`anthropic:${env("ANTHROPIC_MODEL") || "claude-sonnet-5-5"}`);
+  return parts.length ? parts.join(" + ") : "none";
 }
 
 export function hasLLM(): boolean {
@@ -68,7 +75,7 @@ async function listGeminiModels(key: string): Promise<string[]> {
 
 async function gemini(system: string, prompt: string, temperature: number, maxTokens: number, fast = false): Promise<string> {
   const key = env("GEMINI_API_KEY")!;
-  const deadline = Date.now() + 70_000; // Cloudflare lets requests wait on the network far longer than 30s; its edge gives up at ~100s
+  const deadline = Date.now() + 45_000; // Cloudflare lets requests wait on the network far longer than 30s; its edge gives up at ~100s
   let listed: string[] = [];
   if (!workingGeminiModel && !env("GEMINI_MODEL")) listed = await listGeminiModels(key);
   // Reliable, fast free-tier model first; newer ones are often overloaded or have no free quota.
@@ -164,17 +171,59 @@ async function anthropic(system: string, prompt: string, temperature: number, ma
   return (data.content || []).map((b: any) => (b.type === "text" ? b.text : "")).join("");
 }
 
+async function workersAI(system: string, prompt: string, temperature: number, maxTokens: number): Promise<string> {
+  const ai = binding<{ run(model: string, input: unknown): Promise<any> }>("AI");
+  if (!ai) throw new LLMError("Cloudflare AI is not bound.", 503);
+  const errors: string[] = [];
+  for (const model of WORKERS_AI_MODELS) {
+    try {
+      const out: any = await ai.run(model, {
+        messages: [
+          { role: "system", content: system + "\nRespond with a single JSON value only." },
+          { role: "user", content: prompt },
+        ],
+        max_tokens: maxTokens,
+        temperature,
+        response_format: { type: "json_object" },
+      });
+      let text: unknown = out?.response ?? out?.choices?.[0]?.message?.content ?? out?.result?.response;
+      if (text && typeof text === "object") text = JSON.stringify(text);
+      if (typeof text === "string" && text.trim()) return text;
+      errors.push(`${model.split("/").pop()}: empty answer`);
+    } catch (e: any) {
+      errors.push(`${model.split("/").pop()}: ${String(e?.message || e).slice(0, 120)}`);
+    }
+  }
+  throw new LLMError(`Cloudflare AI failed (${errors.join("; ")})`, 503);
+}
+
 export type MockFn = (prompt: string) => unknown;
 
 export async function llmJSON<T = any>(
   opts: { system: string; prompt: string; temperature?: number; maxTokens?: number; fast?: boolean; mock: MockFn },
 ): Promise<T> {
   const { system, prompt, temperature = 0.4, maxTokens = 8192 } = opts;
-  const p = provider();
-  if (p === "mock") return opts.mock(prompt) as T;
-  let text: string;
-  if (p === "anthropic") text = await anthropic(system, prompt, temperature, maxTokens);
-  else if (p === "gemini") text = await gemini(system, prompt, temperature, maxTokens, opts.fast);
-  else throw new LLMError("No AI key configured. Add GEMINI_API_KEY in the Cloudflare project's variables.", 503);
-  return parseJSON(text) as T;
+  const e = engines();
+  if (e.mock) return opts.mock(prompt) as T;
+  type Step = [string, () => Promise<string>];
+  const steps: Step[] = [];
+  if (e.anthropicFirst) steps.push(["Anthropic", () => anthropic(system, prompt, temperature, maxTokens)]);
+  const g: Step = ["Gemini", () => gemini(system, prompt, temperature, maxTokens, opts.fast)];
+  const w: Step = ["Cloudflare AI", () => workersAI(system, prompt, temperature, maxTokens)];
+  if (e.gemini && e.workers) steps.push(...(opts.fast ? [w, g] : [g, w]));
+  else if (e.gemini) steps.push(g);
+  else if (e.workers) steps.push(w);
+  if (!steps.length && e.anthropic) steps.push(["Anthropic", () => anthropic(system, prompt, temperature, maxTokens)]);
+  if (!steps.length) throw new LLMError("No AI configured. Add GEMINI_API_KEY in the Cloudflare project's variables.", 503);
+  const failures: string[] = [];
+  let status = 502;
+  for (const [name, run] of steps) {
+    try {
+      return parseJSON(await run()) as T;
+    } catch (err: any) {
+      failures.push(`${name}: ${err.message}`);
+      status = err.status || status;
+    }
+  }
+  throw new LLMError(failures.join(" | "), status);
 }

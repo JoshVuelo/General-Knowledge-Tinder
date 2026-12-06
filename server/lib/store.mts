@@ -14,6 +14,9 @@ let runtimeEnv: Record<string, any> = {};
 export function setEnv(e: Record<string, any> | undefined) {
   runtimeEnv = e || {};
 }
+export function binding<T = any>(name: string): T | undefined {
+  return runtimeEnv[name] as T | undefined;
+}
 export function env(key: string): string | undefined {
   const v = runtimeEnv[key] ?? (typeof process !== "undefined" ? process.env?.[key] : undefined);
   return typeof v === "string" && v !== "" ? v : undefined;
