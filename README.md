@@ -26,7 +26,7 @@ Cloudflare D1 (SQLite) for storage · Gemini free tier (default) or Claude (opti
 
 ## Deploy (Cloudflare, free)
 1. Cloudflare dashboard → **Workers & Pages** → **Create** → **Import a repository** → this repo, branch `claude/project-thread-67smn1`.
-   Build command `npm run build`, deploy command `npx wrangler deploy` (the D1 database is created automatically).
+   Build command `npm run build`, deploy command `npx wrangler deploy` (the D1 database `knowledge-swipe-db` is already referenced in `wrangler.jsonc`).
 2. Project → **Settings → Variables and secrets**: add `GEMINI_API_KEY` (free at https://aistudio.google.com/apikey).
 3. Open the `*.workers.dev` URL on your phone → Add to Home Screen.
 
