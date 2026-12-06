@@ -58,7 +58,7 @@ async function listGeminiModels(key: string): Promise<string[]> {
     const names: string[] = (data.models || [])
       .filter((m: any) => (m.supportedGenerationMethods || []).includes("generateContent"))
       .map((m: any) => String(m.name).replace(/^models\//, ""))
-      .filter((n: string) => /flash/.test(n) && !/tts|live|image|audio|embed|robotics|computer|thinking|exp|vision/.test(n));
+      .filter((n: string) => /flash/.test(n) && !/tts|live|image|audio|embed|robotics|computer|thinking|exp|vision|omni/.test(n));
     const rank = (n: string) => (/preview|latest/.test(n) ? 1 : 0) + (/lite/.test(n) ? 0.5 : 0);
     return names.sort((a, b) => rank(a) - rank(b) || b.localeCompare(a)).slice(0, 6);
   } catch {
@@ -71,7 +71,8 @@ async function gemini(system: string, prompt: string, temperature: number, maxTo
   const deadline = Date.now() + 70_000; // Cloudflare lets requests wait on the network far longer than 30s; its edge gives up at ~100s
   let listed: string[] = [];
   if (!workingGeminiModel && !env("GEMINI_MODEL")) listed = await listGeminiModels(key);
-  const order = [env("GEMINI_MODEL"), workingGeminiModel, ...listed, ...GEMINI_FALLBACKS].filter((m): m is string => !!m);
+  // Reliable, fast free-tier model first; newer ones are often overloaded or have no free quota.
+  const order = [env("GEMINI_MODEL"), workingGeminiModel, "gemini-2.5-flash", ...listed, "gemini-2.5-flash-lite", ...GEMINI_FALLBACKS].filter((m): m is string => !!m);
   const candidates = [...new Set(order)];
   const errors: string[] = [];
   let useThinking = true;
@@ -79,8 +80,8 @@ async function gemini(system: string, prompt: string, temperature: number, maxTo
     const model = candidates[i];
     const remaining = deadline - Date.now();
     if (remaining < 4000) break;
-    // keep time for the remaining fallbacks: first tries get at most ~60% of what is left
-    const budget = i === candidates.length - 1 ? remaining : Math.min(remaining, Math.max(12000, remaining * 0.5));
+    const budget = Math.min(remaining, 22_000);
+    const thinking = !useThinking ? {} : /gemini-3/.test(model) ? { thinkingConfig: { thinkingLevel: "low" } } : model === "gemini-2.5-flash" ? { thinkingConfig: { thinkingBudget: 0 } } : {};
     let res: Response;
     try {
       res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -94,7 +95,7 @@ async function gemini(system: string, prompt: string, temperature: number, maxTo
             temperature,
             maxOutputTokens: maxTokens,
             responseMimeType: "application/json",
-            ...(useThinking ? { thinkingConfig: { thinkingLevel: "low" } } : {}),
+            ...thinking,
           },
         }),
       });
@@ -104,7 +105,7 @@ async function gemini(system: string, prompt: string, temperature: number, maxTo
       errors.push(`${model}: ${why}`);
       continue;
     }
-    if (res.status === 400 && useThinking) {
+    if (res.status === 400 && useThinking && Object.keys(thinking).length) {
       const t = await res.text();
       if (/think/i.test(t)) {
         useThinking = false;
