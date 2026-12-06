@@ -27,7 +27,7 @@ Gemini free tier (default) or Claude (optional) for AI.
 ## Environment variables (Netlify → Project configuration → Environment variables)
 | Name | Required | Notes |
 |---|---|---|
-| `APP_PASSCODE` | yes | Your personal passcode for the app. |
+| `APP_PASSCODE` | no | Optional passcode screen. Leave unset to open the app directly. |
 | `GEMINI_API_KEY` | yes (unless Claude) | Free at https://aistudio.google.com/apikey |
 | `GEMINI_MODEL` | no | Override the model; default tries the newest free Flash model. |
 | `ANTHROPIC_API_KEY` | no | If set, Claude is used instead of Gemini (paid, higher quality). |
