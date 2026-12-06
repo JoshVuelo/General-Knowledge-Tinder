@@ -11,8 +11,8 @@ export class LLMError extends Error {
 const GEMINI_FALLBACKS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-latest", "gemini-2.5-flash", "gemini-2.5-flash-lite"];
 let workingGeminiModel: string | null = null;
 
-/** Gemini is preferred whenever its key is set. Netlify's AI Gateway can inject an ANTHROPIC_API_KEY
- *  on its own, so Claude is only used when chosen explicitly (AI_PROVIDER=anthropic) or as the last resort. */
+/** Gemini is preferred whenever its key is set. Claude is only used when chosen explicitly
+ *  (AI_PROVIDER=anthropic) or as the last resort when there is no Gemini key. */
 function provider(): "mock" | "anthropic" | "gemini" | "none" {
   if (env("MOCK_LLM")) return "mock";
   if (env("AI_PROVIDER") === "anthropic" && env("ANTHROPIC_API_KEY")) return "anthropic";
@@ -68,7 +68,7 @@ async function listGeminiModels(key: string): Promise<string[]> {
 
 async function gemini(system: string, prompt: string, temperature: number, maxTokens: number): Promise<string> {
   const key = env("GEMINI_API_KEY")!;
-  const deadline = Date.now() + 26_000; // Netlify cuts synchronous functions at ~30s
+  const deadline = Date.now() + 70_000; // Cloudflare lets requests wait on the network far longer than 30s; its edge gives up at ~100s
   let listed: string[] = [];
   if (!workingGeminiModel && !env("GEMINI_MODEL")) listed = await listGeminiModels(key);
   const order = [env("GEMINI_MODEL"), workingGeminiModel, ...listed, ...GEMINI_FALLBACKS].filter((m): m is string => !!m);
@@ -80,7 +80,7 @@ async function gemini(system: string, prompt: string, temperature: number, maxTo
     const remaining = deadline - Date.now();
     if (remaining < 4000) break;
     // keep time for the remaining fallbacks: first tries get at most ~60% of what is left
-    const budget = i === candidates.length - 1 ? remaining : Math.min(remaining, Math.max(8000, remaining * 0.6));
+    const budget = i === candidates.length - 1 ? remaining : Math.min(remaining, Math.max(12000, remaining * 0.5));
     let res: Response;
     try {
       res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -174,6 +174,6 @@ export async function llmJSON<T = any>(
   let text: string;
   if (p === "anthropic") text = await anthropic(system, prompt, temperature, maxTokens);
   else if (p === "gemini") text = await gemini(system, prompt, temperature, maxTokens);
-  else throw new LLMError("No AI key configured. Add GEMINI_API_KEY in Netlify environment variables.", 503);
+  else throw new LLMError("No AI key configured. Add GEMINI_API_KEY in the Cloudflare project's variables.", 503);
   return parseJSON(text) as T;
 }

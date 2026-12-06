@@ -11,5 +11,5 @@
     "types": ["node"],
     "tsBuildInfoFile": "./node_modules/.tmp/server.tsbuildinfo"
   },
-  "include": ["netlify", "scripts"]
+  "include": ["server", "worker", "scripts"]
 }

@@ -1,10 +1,22 @@
-import { getStore } from "@netlify/blobs";
 import type { AppState } from "./types.mts";
 
+/** Minimal D1 surface we use (avoids pulling in Cloudflare's global types). */
+interface D1Stmt {
+  bind(...v: unknown[]): D1Stmt;
+  first<T = any>(): Promise<T | null>;
+  run(): Promise<{ meta: { changes?: number } }>;
+}
+interface D1Like {
+  prepare(sql: string): D1Stmt;
+}
+
+let runtimeEnv: Record<string, any> = {};
+export function setEnv(e: Record<string, any> | undefined) {
+  runtimeEnv = e || {};
+}
 export function env(key: string): string | undefined {
-  const n = (globalThis as any).Netlify;
-  const v = n?.env?.get ? n.env.get(key) : process.env[key];
-  return v === "" ? undefined : v;
+  const v = runtimeEnv[key] ?? (typeof process !== "undefined" ? process.env?.[key] : undefined);
+  return typeof v === "string" && v !== "" ? v : undefined;
 }
 
 interface KV {
@@ -31,29 +43,43 @@ const memoryKV: KV = {
   },
 };
 
-function blobKV(): KV {
-  const store = getStore({ name: "gkt", consistency: "strong" });
+let tableReady: Promise<unknown> | null = null;
+function d1KV(d1: D1Like): KV {
+  const ready = () =>
+    (tableReady ??= d1
+      .prepare("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1)")
+      .run());
   return {
     async get(key) {
-      const e = await store.getWithMetadata(key, { type: "json" });
-      if (e === null) return null;
-      return { data: e.data, etag: e.etag };
+      await ready();
+      const row = await d1.prepare("SELECT value, version FROM kv WHERE key = ?").bind(key).first<{ value: string; version: number }>();
+      return row ? { data: JSON.parse(row.value), etag: String(row.version) } : null;
     },
     async set(key, value, etag) {
-      const res = await store.setJSON(key, value, etag ? { onlyIfMatch: etag } : undefined);
-      return res.modified !== false;
+      await ready();
+      const json = JSON.stringify(value);
+      if (etag !== undefined) {
+        const r = await d1.prepare("UPDATE kv SET value = ?, version = version + 1 WHERE key = ? AND version = ?").bind(json, key, Number(etag)).run();
+        return (r.meta.changes ?? 0) > 0;
+      }
+      await d1
+        .prepare("INSERT INTO kv (key, value, version) VALUES (?, ?, 1) ON CONFLICT(key) DO UPDATE SET value = excluded.value, version = version + 1")
+        .bind(key, json)
+        .run();
+      return true;
     },
     async del(key) {
-      await store.delete(key);
+      await ready();
+      await d1.prepare("DELETE FROM kv WHERE key = ?").bind(key).run();
     },
   };
 }
 
-let kv: KV | null = null;
 export function db(): KV {
-  if (kv) return kv;
-  kv = env("LOCAL_MEMORY_STORE") ? memoryKV : blobKV();
-  return kv;
+  if (env("LOCAL_MEMORY_STORE")) return memoryKV;
+  const d1 = runtimeEnv.DB as D1Like | undefined;
+  if (!d1) throw new Error("Database not configured: bind a D1 database named DB (see README).");
+  return d1KV(d1);
 }
 
 export async function getJSON<T>(key: string): Promise<T | null> {

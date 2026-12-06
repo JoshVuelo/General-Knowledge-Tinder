@@ -1,1 +1,1 @@
-export type * from "../netlify/lib/types.mts";
+export type * from "../server/lib/types.mts";

@@ -90,7 +90,7 @@ export async function gatherSources(plan: Plan): Promise<Source[]> {
   tasks.push(tavily(first));
   if (plan.outlet_domains.length) tasks.push(tavily(first, plan.outlet_domains));
 
-  const settled = await Promise.allSettled(tasks.map((t) => Promise.race([t, sleep(22000).then(() => [] as RawSource[])])));
+  const settled = await Promise.allSettled(tasks.map((t) => Promise.race([t, sleep(25000).then(() => [] as RawSource[])])));
   const all = settled.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
 
   // de-duplicate: same URL, or same outlet + same headline
@@ -123,10 +123,10 @@ export async function gatherSources(plan: Plan): Promise<Source[]> {
     }
   }
 
-  // enrich: read full text for up to 10 directly linkable articles
+  // enrich: read full text for up to 6 directly linkable articles
   const fetchable = picked
     .filter((s) => (s.type === "news" || s.type === "web") && s.via !== "google-news" && s.excerpt.length < 800)
-    .slice(0, 10);
+    .slice(0, 6);
   await Promise.allSettled(
     fetchable.map(async (s) => {
       const text = await articleText(s.url);

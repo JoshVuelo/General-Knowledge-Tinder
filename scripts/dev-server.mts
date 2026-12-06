@@ -1,7 +1,7 @@
-// Local API server for development: runs the Netlify function with an in-memory store.
-// Usage: LOCAL_MEMORY_STORE=1 MOCK_LLM=1 APP_PASSCODE=dev npm run dev:api
+// Local API server for development: runs the API handler with an in-memory store.
+// Usage: LOCAL_MEMORY_STORE=1 MOCK_LLM=1 npm run dev:api
 import http from "node:http";
-import handler from "../netlify/functions/api.mts";
+import { handleApi } from "../server/api.mts";
 
 http
   .createServer(async (req, res) => {
@@ -13,7 +13,7 @@ http
       headers: req.headers as Record<string, string>,
       body: req.method === "GET" || req.method === "HEAD" ? undefined : body,
     });
-    const response = await handler(request, {} as any);
+    const response = await handleApi(request, process.env as Record<string, any>);
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(Buffer.from(await response.arrayBuffer()));
   })

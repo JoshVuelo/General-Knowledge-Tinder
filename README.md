@@ -21,25 +21,30 @@ across many independent sources, lets you go down rabbit holes in a chat, and ma
   drag branches to rearrange. Your manual moves are kept when the AI regroups.
 
 ## Stack
-Vite + React (PWA) · Netlify Functions (`netlify/functions/api.mts`) · Netlify Blobs for storage ·
-Gemini free tier (default) or Claude (optional) for AI.
+Vite + React (PWA) · one Cloudflare Worker (`worker/index.ts`) serving the API (`server/api.mts`) and the built app ·
+Cloudflare D1 (SQLite) for storage · Gemini free tier (default) or Claude (optional) for AI. All on Cloudflare's free plan.
 
-## Environment variables (Netlify → Project configuration → Environment variables)
+## Deploy (Cloudflare, free)
+1. Cloudflare dashboard → **Workers & Pages** → **Create** → **Import a repository** → this repo, branch `claude/project-thread-67smn1`.
+   Build command `npm run build`, deploy command `npx wrangler deploy` (the D1 database is created automatically).
+2. Project → **Settings → Variables and secrets**: add `GEMINI_API_KEY` (free at https://aistudio.google.com/apikey).
+3. Open the `*.workers.dev` URL on your phone → Add to Home Screen.
+
+## Environment variables
 | Name | Required | Notes |
 |---|---|---|
-| `APP_PASSCODE` | no | Optional passcode screen. Leave unset to open the app directly. |
 | `GEMINI_API_KEY` | yes (unless Claude) | Free at https://aistudio.google.com/apikey |
-| `GEMINI_MODEL` | no | Override the model; default tries the newest free Flash model. |
-| `ANTHROPIC_API_KEY` | no | If set, Claude is used instead of Gemini (paid, higher quality). |
+| `GEMINI_MODEL` | no | Pin a model; default discovers the models your key can call and falls back across them. |
+| `ANTHROPIC_API_KEY` + `AI_PROVIDER=anthropic` | no | Use Claude instead of Gemini (paid, higher quality). |
 | `ANTHROPIC_MODEL` | no | Default `claude-sonnet-5-5`. |
 | `TAVILY_API_KEY` | no | Adds general web search (free 1,000 searches/month). |
-
-Change a variable → redeploy for it to take effect.
+| `APP_PASSCODE` | no | Optional passcode screen. Unset = app opens directly. |
 
 ## Local development
 ```bash
 npm install
-LOCAL_MEMORY_STORE=1 MOCK_LLM=1 APP_PASSCODE=dev npm run dev:api   # API on :8788 with fake AI + in-memory store
-npm run dev                                                          # UI on :5173, passcode "dev"
+LOCAL_MEMORY_STORE=1 MOCK_LLM=1 npm run dev:api   # API on :8788, fake AI, in-memory store
+npm run dev                                        # UI on :5173
+npm run dev:worker -- --var MOCK_LLM:1             # the real Worker + local D1 on :8787
 ```
 Drop `MOCK_LLM=1` and set `GEMINI_API_KEY` to use real AI locally.

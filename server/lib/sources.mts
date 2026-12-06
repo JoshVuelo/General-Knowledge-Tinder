@@ -42,6 +42,19 @@ export function stripTags(s: string): string {
   return decodeEntities(s.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
 }
 
+/** Cut the first n <item> blocks out of an RSS document without splitting the whole feed (saves CPU). */
+function rssItems(xml: string, n: number): string[] {
+  const out: string[] = [];
+  let i = xml.indexOf("<item>");
+  while (i !== -1 && out.length < n) {
+    const j = xml.indexOf("</item>", i);
+    if (j === -1) break;
+    out.push(xml.slice(i + 6, j));
+    i = xml.indexOf("<item>", j);
+  }
+  return out;
+}
+
 function tag(xml: string, name: string): string {
   const m = xml.match(new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`));
   return m ? decodeEntities(m[1]).trim() : "";
@@ -63,7 +76,7 @@ export async function googleNews(query: string, lang: "en" | "de"): Promise<RawS
   const res = await get(`https://news.google.com/rss/search?q=${encodeURIComponent(query + " when:120d")}&${ed}`);
   if (!res) return [];
   const xml = await res.text();
-  const items = xml.split("<item>").slice(1, 16);
+  const items = rssItems(xml, 15);
   return items.map((it) => {
     const srcUrl = (it.match(/<source url="([^"]+)"/) || [])[1] || "";
     const outlet = tag(it, "source");
@@ -90,9 +103,7 @@ export async function bingNews(query: string, lang: "en" | "de"): Promise<RawSou
   const res = await get(`https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&mkt=${mkt}`);
   if (!res) return [];
   const xml = await res.text();
-  return xml
-    .split("<item>")
-    .slice(1, 13)
+  return rssItems(xml, 12)
     .map((it) => {
       let url = tag(it, "link");
       try {
@@ -252,23 +263,45 @@ export async function tavily(query: string, domains: string[] = []): Promise<Raw
   }
 }
 
-/** Fetch an article and keep the readable paragraph text. */
+declare const HTMLRewriter: any;
+
+/** Fetch an article and keep the readable paragraph text. Uses Cloudflare's native HTMLRewriter when available (cheap CPU). */
 export async function articleText(url: string): Promise<string> {
   const res = await get(url, 6000, { accept: "text/html" });
   if (!res || !(res.headers.get("content-type") || "").includes("html")) return "";
-  const reader = res.body?.getReader();
-  if (!reader) return "";
-  let html = "";
-  const dec = new TextDecoder();
-  while (html.length < 600_000) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    html += dec.decode(value, { stream: true });
+  if (Number(res.headers.get("content-length") || 0) > 1_500_000) return "";
+  let paras: string[] = [];
+  if (typeof HTMLRewriter !== "undefined") {
+    let cur = "";
+    const rewritten = new HTMLRewriter()
+      .on("p", {
+        text(t: { text: string; lastInTextNode: boolean }) {
+          cur += t.text;
+          if (t.lastInTextNode) {
+            paras.push(cur);
+            cur = "";
+          }
+        },
+      })
+      .transform(res);
+    await rewritten.arrayBuffer();
+    paras = paras.map((p) => decodeEntities(p).replace(/\s+/g, " ").trim());
+  } else {
+    const reader = res.body?.getReader();
+    if (!reader) return "";
+    let html = "";
+    const dec = new TextDecoder();
+    while (html.length < 400_000) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      html += dec.decode(value, { stream: true });
+    }
+    reader.cancel().catch(() => {});
+    html = html.replace(/<(script|style|noscript|nav|footer|header|aside|form)[\s\S]*?<\/\1>/gi, " ");
+    paras = [...html.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)].map((m) => stripTags(m[1]));
   }
-  reader.cancel().catch(() => {});
-  html = html.replace(/<(script|style|noscript|nav|footer|header|aside|form)[\s\S]*?<\/\1>/gi, " ");
-  const paras = [...html.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)]
-    .map((m) => stripTags(m[1]))
-    .filter((p) => p.length > 60 && !/cookie|subscribe|newsletter|javascript|abonn/i.test(p));
-  return paras.join("\n").slice(0, 3500);
+  return paras
+    .filter((p) => p.length > 60 && !/cookie|subscribe|newsletter|javascript|abonn/i.test(p))
+    .join("\n")
+    .slice(0, 3500);
 }

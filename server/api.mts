@@ -1,9 +1,8 @@
-import type { Config, Context } from "@netlify/functions";
-import { clusterTree, generateTopics, SEED_TOPICS } from "../lib/discover.mts";
-import { hasLLM, LLMError, providerName } from "../lib/llm.mts";
-import { gatherSources, majorityLanguage, makePlan, mockSources, synthesize } from "../lib/research.mts";
-import { db, env, getJSON, loadState, putJSON, uid, update, updateState } from "../lib/store.mts";
-import type { ChatMessage, Job, ResearchRecord, Topic } from "../lib/types.mts";
+import { clusterTree, generateTopics, SEED_TOPICS } from "./lib/discover.mts";
+import { hasLLM, LLMError, providerName } from "./lib/llm.mts";
+import { gatherSources, majorityLanguage, makePlan, mockSources, synthesize } from "./lib/research.mts";
+import { db, env, getJSON, loadState, putJSON, setEnv, uid, update, updateState } from "./lib/store.mts";
+import type { ChatMessage, Job, ResearchRecord, Topic } from "./lib/types.mts";
 
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
 
@@ -15,7 +14,7 @@ class HttpError extends Error {
 
 function authorize(req: Request) {
   const pass = env("APP_PASSCODE");
-  if (!pass) return; // no passcode configured: open access (site can still be protected by Netlify login)
+  if (!pass) return; // no passcode configured: open access
   if (req.headers.get("x-passcode") !== pass) throw new HttpError(401, "Wrong passcode");
 }
 
@@ -288,7 +287,8 @@ route("POST", "/jobs/:id/synthesize", async (_req, m) => {
   }
 });
 
-export default async (req: Request, _context: Context) => {
+export async function handleApi(req: Request, runtimeEnv?: Record<string, any>): Promise<Response> {
+  setEnv(runtimeEnv);
   const url = new URL(req.url);
   const path = url.pathname.replace(/\/$/, "");
   try {
@@ -304,6 +304,4 @@ export default async (req: Request, _context: Context) => {
     if (status >= 500) console.error(e);
     return json({ error: e.message || "Server error" }, status);
   }
-};
-
-export const config: Config = { path: "/api/*" };
+}
