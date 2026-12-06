@@ -23,7 +23,7 @@ export default function Library() {
       <ul className="list">
         {liked.map((t) => {
           const r = research[t.id];
-          const status = queued[t.id] ? "researching…" : r?.status === "done" ? "ready" : r?.status === "error" ? "failed" : r === undefined || r === null ? "not started" : "";
+          const status = queued[t.id] ? "researching…" : r?.status === "done" ? "ready" : r?.status === "error" ? "failed" : "";
           return (
             <li key={t.id} className="item clickable" onClick={() => go(`topic/${t.id}`)}>
               <div className="item-main">
